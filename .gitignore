@@ -1,0 +1,6 @@
+/docs
+/.env
+/node_modules
+/dist
+/*.tsbuildinfo
+/AGENTS.md
