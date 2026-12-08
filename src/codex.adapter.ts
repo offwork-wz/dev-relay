@@ -8,7 +8,8 @@ const timeoutMs = 120_000;
 
 type AnalysisResult =
   | { status: 'success'; answer: string }
-  | { status: 'busy' | 'timeout' | 'invalid-config' }
+  | { status: 'busy' | 'timeout' }
+  | { status: 'invalid-config'; setting: 'CODEX_EXECUTABLE' | 'STATUS_PROJECT_PATH' }
   | { status: 'failed'; code?: string | number };
 
 type CodexEvent = {
@@ -27,18 +28,27 @@ export class CodexAdapter implements OnModuleDestroy {
 
     const executable = process.env.CODEX_EXECUTABLE;
     const projectPath = process.env.STATUS_PROJECT_PATH;
-    if (!executable || !projectPath || !isAbsolute(executable) || !isAbsolute(projectPath)) {
-      return { status: 'invalid-config' };
+    if (!executable || !isAbsolute(executable)) {
+      return { status: 'invalid-config', setting: 'CODEX_EXECUTABLE' };
+    }
+    if (!projectPath || !isAbsolute(projectPath)) {
+      return { status: 'invalid-config', setting: 'STATUS_PROJECT_PATH' };
     }
 
     const controller = new AbortController();
     this.active = controller;
 
     try {
-      const cwd = await realpath(projectPath);
-      if (!(await stat(cwd)).isDirectory()) {
-        return { status: 'invalid-config' };
+      const executableInfo = await stat(executable, { throwIfNoEntry: false });
+      if (!executableInfo?.isFile()) {
+        return { status: 'invalid-config', setting: 'CODEX_EXECUTABLE' };
       }
+
+      const projectInfo = await stat(projectPath, { throwIfNoEntry: false });
+      if (!projectInfo?.isDirectory()) {
+        return { status: 'invalid-config', setting: 'STATUS_PROJECT_PATH' };
+      }
+      const cwd = await realpath(projectPath);
 
       return await this.run(executable, cwd, task, controller.signal);
     } catch (error) {

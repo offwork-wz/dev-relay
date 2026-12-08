@@ -117,10 +117,11 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                 await interaction.editReply('분석 제한 시간(2분)이 지났어.');
                 return;
             case 'invalid-config':
-                await interaction.editReply('서버의 Codex 실행 파일 또는 프로젝트 경로 설정을 확인해 줘.');
+                this.logger.error(`Codex 분석 설정 오류 (${result.setting})`);
+                await interaction.editReply(`서버의 ${result.setting} 설정을 확인해 줘.`);
                 return;
             case 'failed':
-                this.logger.warn(`Codex 분석 실패 (${result.code ?? 'no final answer'})`);
+                this.logger.error(`Codex 분석 실패 (${result.code ?? 'no final answer'})`);
                 await interaction.editReply('Codex 분석에 실패했어. 서버 로그를 확인해 줘.');
                 return;
             case 'success':
