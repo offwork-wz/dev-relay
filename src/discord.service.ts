@@ -1,7 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { MessageFlags, SlashCommandBuilder } from 'discord.js';
+import { AttachmentBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import type { ChatInputCommandInteraction } from 'discord.js';
+import { CodexAdapter } from './codex.adapter.js';
 import { ProjectStatusService } from './project-status.service.js';
 
 @Injectable()
@@ -9,7 +11,10 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
     private readonly logger = new Logger(DiscordService.name);
     private readonly client = new Client({ intents: [GatewayIntentBits.Guilds] });
 
-    constructor(private readonly projectStatusService: ProjectStatusService) {}
+    constructor(
+        private readonly projectStatusService: ProjectStatusService,
+        private readonly codexAdapter: CodexAdapter,
+    ) {}
 
     async onModuleInit(): Promise<void> {
         const token = process.env.DISCORD_BOT_TOKEN;
@@ -23,7 +28,7 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
         }
 
         this.client.on(Events.InteractionCreate, async (interaction) => {
-            if (!interaction.isChatInputCommand() || interaction.commandName !== 'status') {
+            if (!interaction.isChatInputCommand() || (interaction.commandName !== 'status' && interaction.commandName !== 'ai')) {
                 return;
             }
 
@@ -37,6 +42,10 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                 }
 
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+                if (interaction.commandName === 'ai') {
+                    await this.replyToAnalysis(interaction);
+                    return;
+                }
 
                 let status: string;
                 try {
@@ -53,7 +62,7 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                     allowedMentions: { parse: [] },
                 });
             } catch (error) {
-                this.logger.error('Discord /status 응답 실패', error);
+                this.logger.error('Discord 명령 응답 실패', error);
             }
         });
 
@@ -66,12 +75,67 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                         .setDescription('등록된 프로젝트의 Git Status 조회해')
                 );
                 this.logger.log(`Discord /status registered in ${guild.name}`);
+                await guild.commands.create(
+                    new SlashCommandBuilder()
+                        .setName('ai')
+                        .setDescription('등록된 프로젝트를 Codex로 분석해')
+                        .addSubcommand((command) =>
+                            command
+                                .setName('analyze')
+                                .setDescription('프로젝트를 읽기 전용으로 분석해')
+                                .addStringOption((option) =>
+                                    option
+                                        .setName('task')
+                                        .setDescription('분석하고 싶은 내용')
+                                        .setRequired(true)
+                                        .setMaxLength(2000),
+                                ),
+                        ),
+                );
+                this.logger.log(`Discord /ai analyze registered in ${guild.name}`);
             } catch (error) {
-                this.logger.error('Discord /status 등록 실패', error);
+                this.logger.error('Discord 명령 등록 실패', error);
             }
         });
 
         await this.client.login(token);
+    }
+
+    private async replyToAnalysis(interaction: ChatInputCommandInteraction): Promise<void> {
+        const task = interaction.options.getString('task', true).trim();
+        if (!task) {
+            await interaction.editReply('분석할 내용을 입력해 줘.');
+            return;
+        }
+
+        const result = await this.codexAdapter.analyze(task);
+        switch (result.status) {
+            case 'busy':
+                await interaction.editReply('이미 분석 중이야. 끝난 뒤 다시 요청해 줘.');
+                return;
+            case 'timeout':
+                await interaction.editReply('분석 제한 시간(2분)이 지났어.');
+                return;
+            case 'invalid-config':
+                await interaction.editReply('서버의 Codex 실행 파일 또는 프로젝트 경로 설정을 확인해 줘.');
+                return;
+            case 'failed':
+                this.logger.warn(`Codex 분석 실패 (${result.code ?? 'no final answer'})`);
+                await interaction.editReply('Codex 분석에 실패했어. 서버 로그를 확인해 줘.');
+                return;
+            case 'success':
+                if (result.answer.length <= 2000) {
+                    await interaction.editReply({
+                        content: result.answer,
+                        allowedMentions: { parse: [] },
+                    });
+                } else {
+                    await interaction.editReply({
+                        content: '분석 결과를 첨부했어.',
+                        files: [new AttachmentBuilder(Buffer.from(result.answer), { name: 'analysis.txt' })],
+                    });
+                }
+        }
     }
 
     async onModuleDestroy(): Promise<void> {
