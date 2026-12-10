@@ -7,21 +7,32 @@ import type { OnModuleDestroy } from '@nestjs/common';
 const timeoutMs = 120_000;
 
 type AnalysisResult =
-  | { status: 'success'; answer: string }
+  | { status: 'success'; answer: string; sessionId: string }
   | { status: 'busy' | 'timeout' }
   | { status: 'invalid-config'; setting: 'CODEX_EXECUTABLE' | 'STATUS_PROJECT_PATH' }
   | { status: 'failed'; code?: string | number };
 
 type CodexEvent = {
   type?: string;
+  thread_id?: string;
   item?: { type?: string; text?: string };
 };
 
 @Injectable()
 export class CodexAdapter implements OnModuleDestroy {
   private active?: AbortController;
+  private readonly sessions = new Map<string, { cwd: string; id: string }>();
 
-  async analyze(task: string): Promise<AnalysisResult> {
+  resetSession(scope: string): boolean {
+    if (this.active) {
+      return false;
+    }
+
+    this.sessions.delete(scope);
+    return true;
+  }
+
+  async analyze(task: string, scope: string): Promise<AnalysisResult> {
     if (this.active) {
       return { status: 'busy' };
     }
@@ -50,7 +61,13 @@ export class CodexAdapter implements OnModuleDestroy {
       }
       const cwd = await realpath(projectPath);
 
-      return await this.run(executable, cwd, task, controller.signal);
+      const session = this.sessions.get(scope);
+      const sessionId = session?.cwd === cwd ? session.id : undefined;
+      const result = await this.run(executable, cwd, task, controller.signal, sessionId);
+      if (result.status === 'success') {
+        this.sessions.set(scope, { cwd, id: result.sessionId });
+      }
+      return result;
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
       return { status: 'failed', code };
@@ -68,6 +85,7 @@ export class CodexAdapter implements OnModuleDestroy {
     cwd: string,
     task: string,
     signal: AbortSignal,
+    sessionId?: string,
   ): Promise<AnalysisResult> {
     const env: NodeJS.ProcessEnv = {};
     for (const key of [
@@ -95,8 +113,8 @@ export class CodexAdapter implements OnModuleDestroy {
           '--disable', 'apps',
           '-c', 'web_search="disabled"',
           '-c', 'mcp_servers={}',
-          '--ephemeral',
           '--json',
+          ...(sessionId ? ['resume', sessionId] : []),
           '-',
         ],
         {
@@ -118,8 +136,12 @@ export class CodexAdapter implements OnModuleDestroy {
           }
 
           try {
-            const answer = this.finalAnswer(stdout);
-            resolve(answer ? { status: 'success', answer } : { status: 'failed' });
+            const response = this.finalResponse(stdout);
+            if (!response || (sessionId && response.sessionId !== sessionId)) {
+              resolve({ status: 'failed', code: 'INVALID_CODEX_OUTPUT' });
+              return;
+            }
+            resolve({ status: 'success', ...response });
           } catch {
             resolve({ status: 'failed', code: 'INVALID_CODEX_OUTPUT' });
           }
@@ -144,8 +166,9 @@ export class CodexAdapter implements OnModuleDestroy {
     });
   }
 
-  private finalAnswer(stdout: string): string | undefined {
+  private finalResponse(stdout: string): { answer: string; sessionId: string } | undefined {
     let answer: string | undefined;
+    let sessionId: string | undefined;
     let completed = false;
 
     for (const line of stdout.split(/\r?\n/)) {
@@ -154,6 +177,10 @@ export class CodexAdapter implements OnModuleDestroy {
       }
 
       const event = JSON.parse(line) as CodexEvent;
+      if (event.type === 'thread.started' && typeof event.thread_id === 'string' &&
+          /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(event.thread_id)) {
+        sessionId = event.thread_id;
+      }
       if (event.type === 'item.completed' && event.item?.type === 'agent_message') {
         answer = event.item.text?.trim();
       }
@@ -162,6 +189,6 @@ export class CodexAdapter implements OnModuleDestroy {
       }
     }
 
-    return completed ? answer : undefined;
+    return completed && answer && sessionId ? { answer, sessionId } : undefined;
   }
 }

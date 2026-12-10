@@ -90,6 +90,9 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                                         .setRequired(true)
                                         .setMaxLength(2000),
                                 ),
+                        )
+                        .addSubcommand((command) =>
+                            command.setName('new').setDescription('다음 분석을 새 대화로 시작해'),
                         ),
                 );
                 this.logger.log(`Discord /ai analyze registered in ${guild.name}`);
@@ -102,13 +105,22 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
     }
 
     private async replyToAnalysis(interaction: ChatInputCommandInteraction): Promise<void> {
+        const scope = JSON.stringify([interaction.guildId, interaction.channelId, interaction.user.id]);
+        if (interaction.options.getSubcommand() === 'new') {
+            const reset = this.codexAdapter.resetSession(scope);
+            await interaction.editReply(reset
+                ? '다음 분석은 새 대화에서 시작해.'
+                : '분석이 끝난 뒤 다시 요청해 줘.');
+            return;
+        }
+
         const task = interaction.options.getString('task', true).trim();
         if (!task) {
             await interaction.editReply('분석할 내용을 입력해 줘.');
             return;
         }
 
-        const result = await this.codexAdapter.analyze(task);
+        const result = await this.codexAdapter.analyze(task, scope);
         switch (result.status) {
             case 'busy':
                 await interaction.editReply('이미 분석 중이야. 끝난 뒤 다시 요청해 줘.');
