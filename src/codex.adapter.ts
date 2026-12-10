@@ -87,6 +87,7 @@ export class CodexAdapter implements OnModuleDestroy {
           '--ask-for-approval', 'never',
           'exec',
           '--sandbox', 'read-only',
+          ...(process.platform === 'win32' ? ['-c', 'windows.sandbox=mxc'] : []),
           '--ignore-user-config',
           '--ignore-rules',
           '--disable', 'hooks',
