@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: "ko-KR"
+
+reviews:
+  profile: "chill"
+  auto_review:
+    enabled: true
+    drafts: false
+    base_branches:
+      - "^test$"
+  path_instructions:
+    - path: "src/**/*.ts"
+      instructions: |
+        Prioritize authorization and project path validation for Discord commands.
+        Review child-process execution for argument handling, sandbox boundaries,
+        timeouts, cleanup, concurrency, and secret leakage in logs or responses.
