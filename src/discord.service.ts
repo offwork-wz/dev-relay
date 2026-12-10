@@ -1,9 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Client, Events, GatewayIntentBits } from 'discord.js';
-import { AttachmentBuilder, MessageFlags, SlashCommandBuilder } from 'discord.js';
-import type { ChatInputCommandInteraction } from 'discord.js';
+import { ActionRowBuilder, AttachmentBuilder, ButtonBuilder, ButtonStyle, MessageFlags, SlashCommandBuilder } from 'discord.js';
+import type { ButtonInteraction, ChatInputCommandInteraction } from 'discord.js';
 import { CodexAdapter } from './codex.adapter.js';
+import { ProjectFixService } from './project-fix.service.js';
 import { ProjectStatusService } from './project-status.service.js';
 
 @Injectable()
@@ -14,6 +15,7 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
     constructor(
         private readonly projectStatusService: ProjectStatusService,
         private readonly codexAdapter: CodexAdapter,
+        private readonly projectFixService: ProjectFixService,
     ) {}
 
     async onModuleInit(): Promise<void> {
@@ -28,6 +30,14 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
         }
 
         this.client.on(Events.InteractionCreate, async (interaction) => {
+            if (interaction.isButton() && interaction.customId.startsWith('fix:')) {
+                try {
+                    await this.handleFixButton(interaction, interaction.guildId === guildId && interaction.user.id === allowedUserId);
+                } catch {
+                    this.logger.error('Discord 수정 승인 응답 실패');
+                }
+                return;
+            }
             if (!interaction.isChatInputCommand() || (interaction.commandName !== 'status' && interaction.commandName !== 'ai')) {
                 return;
             }
@@ -43,7 +53,11 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
 
                 await interaction.deferReply({ flags: MessageFlags.Ephemeral });
                 if (interaction.commandName === 'ai') {
-                    await this.replyToAnalysis(interaction);
+                    if (interaction.options.getSubcommand() === 'fix') {
+                        await this.replyToFix(interaction);
+                    } else {
+                        await this.replyToAnalysis(interaction);
+                    }
                     return;
                 }
 
@@ -93,6 +107,14 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                         )
                         .addSubcommand((command) =>
                             command.setName('new').setDescription('다음 분석을 새 대화로 시작해'),
+                        )
+                        .addSubcommand((command) =>
+                            command
+                                .setName('fix')
+                                .setDescription('별도 작업 공간에서 수정 요청을 승인하고 실행해')
+                                .addStringOption((option) =>
+                                    option.setName('task').setDescription('수정 요청').setRequired(true).setMaxLength(1800),
+                                ),
                         ),
                 );
                 this.logger.log(`Discord /ai analyze registered in ${guild.name}`);
@@ -102,6 +124,76 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
         });
 
         await this.client.login(token);
+    }
+
+    private async replyToFix(interaction: ChatInputCommandInteraction): Promise<void> {
+        const task = interaction.options.getString('task', true).trim();
+        if (!task) {
+            await interaction.editReply('수정할 내용을 입력해 줘.');
+            return;
+        }
+
+        const scope = JSON.stringify([interaction.guildId, interaction.channelId, interaction.user.id]);
+        try {
+            const request = await this.projectFixService.prepare(task, scope);
+            const actions = new ActionRowBuilder<ButtonBuilder>().addComponents(
+                new ButtonBuilder().setCustomId(`fix:approve:${request.id}`).setLabel('승인').setStyle(ButtonStyle.Primary),
+                new ButtonBuilder().setCustomId(`fix:deny:${request.id}`).setLabel('취소').setStyle(ButtonStyle.Secondary),
+            );
+            await interaction.editReply({
+                content: `기준 커밋 ${request.commit.slice(0, 12)}에서 수정할 내용이야. 2분 안에 승인해 줘.\n\n${task.slice(0, 1800)}`,
+                components: [actions],
+                allowedMentions: { parse: [] },
+            });
+        } catch {
+            this.logger.error('Codex 수정 요청 준비 실패');
+            await interaction.editReply('수정 요청을 준비하지 못했어. 등록된 Git 프로젝트를 확인해 줘.');
+        }
+    }
+
+    private async handleFixButton(interaction: ButtonInteraction, authorized: boolean): Promise<void> {
+        if (!authorized) {
+            await interaction.reply({ content: '이 요청을 처리할 권한이 없어.', flags: MessageFlags.Ephemeral });
+            return;
+        }
+
+        const [, action, id] = interaction.customId.split(':');
+        const scope = JSON.stringify([interaction.guildId, interaction.channelId, interaction.user.id]);
+        const request = this.projectFixService.take(id, scope);
+        if (!request) {
+            await interaction.update({ content: '이미 처리됐거나 만료된 요청이야.', components: [] });
+            return;
+        }
+        if (action !== 'approve') {
+            await interaction.update({ content: '수정 요청을 취소했어.', components: [] });
+            return;
+        }
+
+        await interaction.update({ content: '격리된 작업 공간에서 수정 중이야.', components: [] });
+        try {
+            const result = await this.projectFixService.execute(request);
+            if (result.status === 'success') {
+                const files = [new AttachmentBuilder(Buffer.from(result.answer), { name: 'summary.txt' })];
+                if (result.diff) {
+                    files.push(new AttachmentBuilder(Buffer.from(result.diff), { name: 'changes.diff' }));
+                }
+                await interaction.editReply({ content: result.diff ? '수정 결과를 첨부했어.' : '수정 결과에 파일 변경이 없어.', files });
+                return;
+            }
+
+            const message = result.status === 'timeout'
+                ? '수정 제한 시간(2분)이 지났어.'
+                : result.status === 'busy'
+                    ? '다른 Codex 요청이 진행 중이야. 끝난 뒤 새로 요청해 줘.'
+                    : 'Codex 수정에 실패했어. 서버 로그를 확인해 줘.';
+            if (result.status === 'failed' || result.status === 'invalid-config') {
+                this.logger.error(`Codex 수정 실패 (${result.status})`);
+            }
+            await interaction.editReply(message);
+        } catch {
+            this.logger.error('Codex 수정 작업 또는 변경사항 추출 실패');
+            await interaction.editReply('수정 결과를 준비하지 못했어. 서버 로그를 확인해 줘.');
+        }
     }
 
     private async replyToAnalysis(interaction: ChatInputCommandInteraction): Promise<void> {
