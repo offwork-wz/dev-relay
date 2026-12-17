@@ -84,8 +84,8 @@ export class ProjectFixService {
         if (folder) {
           await rmdir(folder);
         }
-      } catch {
-        this.logger.error(`임시 수정 작업 공간 정리 실패 (${request.id})`);
+      } catch (error) {
+        this.logger.error(`임시 수정 작업 공간 정리 실패 (${request.id})`, error);
       } finally {
         this.running = false;
       }

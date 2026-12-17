@@ -33,8 +33,8 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
             if (interaction.isButton() && interaction.customId.startsWith('fix:')) {
                 try {
                     await this.handleFixButton(interaction, interaction.guildId === guildId && interaction.user.id === allowedUserId);
-                } catch {
-                    this.logger.error('Discord 수정 승인 응답 실패');
+                } catch (error) {
+                    this.logger.error('Discord 수정 승인 응답 실패', error);
                 }
                 return;
             }
@@ -145,8 +145,8 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                 components: [actions],
                 allowedMentions: { parse: [] },
             });
-        } catch {
-            this.logger.error('Codex 수정 요청 준비 실패');
+        } catch (error) {
+            this.logger.error('Codex 수정 요청 준비 실패', error);
             await interaction.editReply('수정 요청을 준비하지 못했어. 등록된 Git 프로젝트를 확인해 줘.');
         }
     }
@@ -190,8 +190,8 @@ export class DiscordService implements OnModuleInit, OnModuleDestroy {
                 this.logger.error(`Codex 수정 실패 (${result.status})`);
             }
             await interaction.editReply(message);
-        } catch {
-            this.logger.error('Codex 수정 작업 또는 변경사항 추출 실패');
+        } catch (error) {
+            this.logger.error('Codex 수정 작업 또는 변경사항 추출 실패', error);
             await interaction.editReply('수정 결과를 준비하지 못했어. 서버 로그를 확인해 줘.');
         }
     }
