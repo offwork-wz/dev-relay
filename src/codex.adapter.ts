@@ -76,6 +76,31 @@ export class CodexAdapter implements OnModuleDestroy {
     }
   }
 
+  async edit(task: string, worktree: string): Promise<AnalysisResult> {
+    if (this.active) {
+      return { status: 'busy' };
+    }
+
+    const executable = process.env.CODEX_EXECUTABLE;
+    if (!executable || !isAbsolute(executable)) {
+      return { status: 'invalid-config', setting: 'CODEX_EXECUTABLE' };
+    }
+
+    const controller = new AbortController();
+    this.active = controller;
+    try {
+      const executableInfo = await stat(executable, { throwIfNoEntry: false });
+      if (!executableInfo?.isFile()) {
+        return { status: 'invalid-config', setting: 'CODEX_EXECUTABLE' };
+      }
+      return await this.run(executable, worktree, task, controller.signal, undefined, true);
+    } catch (error) {
+      return { status: 'failed', code: (error as NodeJS.ErrnoException).code };
+    } finally {
+      this.active = undefined;
+    }
+  }
+
   onModuleDestroy(): void {
     this.active?.abort();
   }
@@ -86,6 +111,7 @@ export class CodexAdapter implements OnModuleDestroy {
     task: string,
     signal: AbortSignal,
     sessionId?: string,
+    workspaceWrite = false,
   ): Promise<AnalysisResult> {
     const env: NodeJS.ProcessEnv = {};
     for (const key of [
@@ -104,7 +130,13 @@ export class CodexAdapter implements OnModuleDestroy {
         [
           '--ask-for-approval', 'never',
           'exec',
-          '--sandbox', 'read-only',
+          ...(workspaceWrite ? [
+            '-c', 'default_permissions="devrelay"',
+            '-c', 'permissions.devrelay.extends=":workspace"',
+            '-c', 'permissions.devrelay.filesystem={ ":root" = "deny", ":minimal" = "read", ":tmpdir" = "deny", ":slash_tmp" = "deny" }',
+            '-c', 'permissions.devrelay.network.enabled=false',
+            '--ephemeral',
+          ] : ['--sandbox', 'read-only']),
           ...(process.platform === 'win32' ? ['-c', 'windows.sandbox=mxc'] : []),
           '--ignore-user-config',
           '--ignore-rules',
@@ -158,9 +190,11 @@ export class CodexAdapter implements OnModuleDestroy {
       });
 
       child.stdin?.end(
-        'Analyze the registered project only. Use read-only inspection of its source code. ' +
+        (workspaceWrite
+          ? 'Apply the approved task only inside this isolated workspace. Return a final summary. Do not commit or push. '
+          : 'Analyze the registered project only. Use read-only inspection of its source code. Do not make changes. ') +
         'Do not access secrets, environment files, credentials, or files outside this project. ' +
-        'Do not make changes or contact external services. Return only the analysis.\n\n' +
+        'Do not contact external services. Return only the result.\n\n' +
         'Analysis request:\n' + task,
       );
     });

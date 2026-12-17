@@ -63,6 +63,16 @@ Discord 명령 등록 로그가 표시되면 테스트 서버에서 `/status`를
 curl -fsS http://127.0.0.1:3000/status
 ```
 
+## 수정 기능 검증 현황
+
+- `npm run build` 성공.
+- 임시 Git 저장소와 모의 Codex 어댑터를 사용한 로컬 시나리오에서 승인 범위·만료·일회성,
+  기준 커밋의 별도 worktree, 수정/새 파일 diff, 원본 미커밋 변경 보존, 동시 실행 거부,
+  타임아웃·실패 시 작업 공간 정리를 확인했습니다.
+- 실제 Discord 승인 버튼과 Codex MXC를 함께 사용하는 종단 실행은 아직 확인하지 않았습니다.
+- 기존 `npm test`는 `AppController` 테스트 모듈의 `ProjectStatusService` 누락으로 실패합니다.
+  해당 테스트 설정은 기존 main에도 동일하며 이 변경에서 수정하지 않았습니다.
+
 ## 기술 스택
 
 | 영역 | 기술 |
