@@ -63,6 +63,16 @@ Discord 명령 등록 로그가 표시되면 테스트 서버에서 `/status`를
 curl -fsS http://127.0.0.1:3000/status
 ```
 
+## 수정 기능 검증 현황
+
+- `npm run build` 성공.
+- 임시 Git 저장소와 모의 Codex 어댑터를 사용한 로컬 시나리오에서 승인 범위·만료·일회성,
+  기준 커밋의 별도 worktree, 수정/새 파일 diff, 원본 미커밋 변경 보존, 동시 실행 거부,
+  타임아웃·실패 시 작업 공간 정리를 확인했습니다.
+- Windows에서 임시 Git 저장소를 대상으로 Discord의 `/ai fix` 요청을 승인하고,
+  Codex가 MXC에서 작업한 결과를 `summary.txt`와 `changes.diff`로 받았습니다.
+  작업 후 원본 `README.md`와 Git 작업 트리는 그대로였고 임시 worktree는 정리됐습니다.
+
 ## 기술 스택
 
 | 영역 | 기술 |
