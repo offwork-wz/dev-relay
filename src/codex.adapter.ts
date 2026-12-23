@@ -130,14 +130,8 @@ export class CodexAdapter implements OnModuleDestroy {
         [
           '--ask-for-approval', 'never',
           'exec',
-          ...(workspaceWrite ? [
-            '-c', 'default_permissions="devrelay"',
-            '-c', 'permissions.devrelay.extends=":workspace"',
-            '-c', 'permissions.devrelay.filesystem={ ":root" = "deny", ":minimal" = "read", ":tmpdir" = "deny", ":slash_tmp" = "deny" }',
-            '-c', 'permissions.devrelay.network.enabled=false',
-            '--ephemeral',
-          ] : ['--sandbox', 'read-only']),
-          ...(process.platform === 'win32' ? ['-c', 'windows.sandbox=mxc'] : []),
+          ...this.sandboxArgs(workspaceWrite),
+          ...(workspaceWrite ? ['--ephemeral'] : []),
           '--ignore-user-config',
           '--ignore-rules',
           '--disable', 'hooks',
@@ -198,6 +192,21 @@ export class CodexAdapter implements OnModuleDestroy {
         'Analysis request:\n' + task,
       );
     });
+  }
+
+  private sandboxArgs(workspaceWrite: boolean): string[] {
+    const parent = workspaceWrite ? ':workspace' : ':read-only';
+    return [
+      '-c', 'default_permissions="devrelay"',
+      '-c', `permissions.devrelay.extends="${parent}"`,
+      '-c', 'permissions.devrelay.filesystem={ ' +
+        '":root" = "deny", ":minimal" = "read", ":tmpdir" = "deny", ":slash_tmp" = "deny", ' +
+        `glob_scan_max_depth = 4, ":workspace_roots" = { "." = "${workspaceWrite ? 'write' : 'read'}", ` +
+        '".env" = "deny", ".env.*" = "deny", "*.env" = "deny", ' +
+        '"**/.env" = "deny", "**/.env.*" = "deny", "**/*.env" = "deny" } }',
+      '-c', 'permissions.devrelay.network.enabled=false',
+      ...(process.platform === 'win32' ? ['-c', 'windows.sandbox=mxc'] : []),
+    ];
   }
 
   private finalResponse(stdout: string): { answer: string; sessionId: string } | undefined {
